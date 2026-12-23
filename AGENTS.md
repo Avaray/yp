@@ -144,7 +144,9 @@ as `public`, `cgnat` (100.64.0.0/10 shared address space), `private`
 (router itself behind another NAT), or `unavailable` when the router does
 not answer. The classification is shown with `--verbose` (a note on
 stderr) or `--diagnose` (a `Router WAN:` line). Detection runs in parallel
-and never fails the lookup itself.
+and never fails the lookup itself. After a successful answer in normal
+runs it waits at most 300 ms more (then reports `unavailable`); failure
+and `--diagnose` runs wait for the full router answer.
 
 ## Development
 
@@ -156,7 +158,9 @@ and never fails the lookup itself.
   against local mocks.
 - Commands: `cargo test` (unit + integration tests, all offline),
   `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`.
-- Dependencies are intentionally minimal: `rand`, `reqwest` (rustls),
-  `tokio`. There is no JS tooling in this project.
+- Dependencies are intentionally minimal: `rand`, `hyper` +
+  `hyper-util` + `hyper-rustls` (ring TLS provider, native roots),
+  `http`/`http-body-util`, `rustls`, `tokio`. There is no JS tooling in
+  this project.
 - Do not run `--diagnose` against the real service lists casually during
   unrelated work: each run fires 100+ requests at third-party services.

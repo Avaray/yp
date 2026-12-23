@@ -29,8 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `-v` now prints the version (as in gip) instead of enabling verbose mode; `--verbose` shows technical error details.
 - The disk cache moved to `~/.cache/yp/last-ip.json`.
 - Backward-compatible aliases kept: `--fanout`, `-4`/`--ipv4`, `-6`/`--ipv6`.
+- HTTP client rebuilt on hyper with the ring TLS provider (instead of reqwest/aws-lc-rs); the Linux binary shrank from 4.9 MB to 1.8 MB.
 
 ### Fixed
 
 - IPv6 answers are normalized to compressed canonical form, so different spellings of the same address vote together.
 - Responses are capped at 128 bytes and redirects are followed up to 5 times, so oversized or redirecting services cannot hang or flood resolution.
+- The process exits promptly after printing the result: aborted sources are drained briefly and the runtime shuts down in the background. With `--detect-cgnat`, a successful answer is no longer delayed by seconds waiting for the router (300 ms grace period after success).
