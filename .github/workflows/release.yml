@@ -1,9 +1,9 @@
 name: Release
 
+# Manual-only for now: no automatic releases (and no crates.io
+# publication) from pushes. Re-enable the push trigger when the
+# first real release is ready to ship.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       version:
