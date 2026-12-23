@@ -495,7 +495,7 @@ fn format_custom_service(s: &str) -> String {
 }
 
 fn host_of(url: &str) -> String {
-    reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.to_lowercase())).unwrap_or_default()
+    url.parse::<http::Uri>().ok().and_then(|u| u.host().map(|h| h.to_lowercase())).unwrap_or_default()
 }
 
 /// Normalize an exclude entry like in gip: bare domain, "*.domain", or URL.
@@ -505,8 +505,8 @@ fn normalize_exclude_domain(entry: &str) -> String {
         return String::new();
     }
     let host = if trimmed.contains("://") {
-        match reqwest::Url::parse(&trimmed) {
-            Ok(u) => u.host_str().unwrap_or("").to_string(),
+        match trimmed.parse::<http::Uri>() {
+            Ok(u) => u.host().unwrap_or("").to_string(),
             Err(_) => return String::new(),
         }
     } else {
@@ -608,17 +608,15 @@ fn error_chain_text(e: &(dyn std::error::Error + 'static)) -> String {
     parts.join(": ")
 }
 
-/// Map reqwest errors to Node-style messages (including ENOTFOUND-style codes,
+/// Map hyper errors to Node-style messages (including ENOTFOUND-style codes,
 /// which `friendlyErrorLines` in the original CLI looks for).
-fn node_like_reqwest_error(e: &reqwest::Error) -> String {
-    if e.is_redirect() {
-        return "Too many redirects".into();
+fn node_like_http_error(e: &(dyn std::error::Error + 'static), is_connect: bool, is_timeout: bool) -> String {
+    let chain_full = error_chain_text(e);
+    let chain = chain_full.to_lowercase();
+    if is_timeout || chain.contains("timed out") {
+        return format!("ETIMEDOUT: {chain_full}");
     }
-    if e.is_timeout() {
-        return format!("ETIMEDOUT: {e}");
-    }
-    if e.is_connect() {
-        let chain = error_chain_text(e).to_lowercase();
+    if is_connect {
         let code = if chain.contains("connection refused") {
             "ECONNREFUSED"
         } else if chain.contains("network is unreachable") {
@@ -627,38 +625,130 @@ fn node_like_reqwest_error(e: &reqwest::Error) -> String {
             "EAFNOSUPPORT"
         } else if chain.contains("temporary failure in name resolution") {
             "EAI_AGAIN"
-        } else if chain.contains("timed out") {
-            "ETIMEDOUT"
         } else {
             "ENOTFOUND"
         };
-        return format!("{code}: {e}");
+        return format!("{code}: {chain_full}");
     }
-    let msg = e.to_string();
-    if msg.to_lowercase().contains("connection closed") {
+    if chain.contains("connection closed") {
         return "Connection closed before response completed".into();
     }
-    msg
+    chain_full
 }
 
-async fn http_text(client: &reqwest::Client, url_str: &str, no_cache: bool) -> Result<String, String> {
-    let mut url = reqwest::Url::parse(url_str).map_err(|_| "Invalid URL".to_string())?;
-    if no_cache {
-        url.query_pairs_mut().append_pair("_", &epoch_ms().to_string());
+type HttpClient = hyper_util::client::legacy::Client<hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>, http_body_util::Full<hyper::body::Bytes>>;
+
+// The ring provider has no post-quantum key exchange; that is a deliberate
+// size trade-off (aws-lc-rs roughly doubles the binary), acceptable here
+// because the payload is a public IP address over otherwise normal TLS.
+#[allow(deprecated)]
+fn build_http_client(family: Family) -> Result<HttpClient, String> {
+    let mut connector = hyper_util::client::legacy::connect::HttpConnector::new();
+    // HttpsConnector delegates the raw TCP connection to this connector
+    // for https URIs too, so it must not reject non-http schemes itself.
+    connector.enforce_http(false);
+    connector.set_nodelay(true);
+    if family != Family::Auto {
+        connector.set_local_address(Some(family.unspecified()));
     }
-    let mut resp = client.get(url).send().await.map_err(|e| node_like_reqwest_error(&e))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format!("HTTP {}", status.as_u16()));
+    let connector = hyper_rustls::HttpsConnectorBuilder::new().with_provider_and_native_roots(std::sync::Arc::new(rustls::crypto::ring::default_provider())).map_err(|e| e.to_string())?.https_or_http().enable_http1().wrap_connector(connector);
+    Ok(hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector))
+}
+
+fn resolve_redirect(base: &str, location: &str) -> String {
+    let lower = location.to_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return location.to_string();
     }
-    let mut body: Vec<u8> = Vec::with_capacity(64);
-    while let Some(chunk) = resp.chunk().await.map_err(|e| node_like_reqwest_error(&e))? {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_RESPONSE_LENGTH {
-            return Err("Response too large".into());
+    let Some(scheme_end) = base.find("://") else {
+        return location.to_string();
+    };
+    let scheme = &base[..scheme_end];
+    let rest = &base[scheme_end + 3..];
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    if let Some(absolute) = location.strip_prefix("//") {
+        return format!("{scheme}://{absolute}");
+    }
+    if location.starts_with('/') {
+        return format!("{scheme}://{authority}{location}");
+    }
+    let dir = match path.rfind('/') {
+        Some(i) => &path[..i],
+        None => "",
+    };
+    format!("{scheme}://{authority}{dir}/{location}")
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn hyper_request_text(client: &HttpClient, method: http::Method, url_str: &str, headers: &[(String, String)], body: Option<hyper::body::Bytes>, max_redirects: usize, max_bytes: usize, timeout_dur: Duration) -> Result<String, String> {
+    use http_body_util::BodyExt as _;
+    let fut = async {
+        let mut url = url_str.to_string();
+        let mut method = method;
+        let mut body = body;
+        let mut redirects_left = max_redirects;
+        loop {
+            let uri: http::Uri = url.parse().map_err(|_| "Invalid URL".to_string())?;
+            let mut builder = http::Request::builder().method(method.clone()).uri(uri);
+            for (name, value) in headers {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
+            let req = builder.body(http_body_util::Full::new(body.clone().unwrap_or_default())).map_err(|e| e.to_string())?;
+            let mut resp = client.request(req).await.map_err(|e| node_like_http_error(&e, e.is_connect(), false))?;
+            let status = resp.status();
+            if status.is_redirection() {
+                let location = resp.headers().get(http::header::LOCATION).and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+                if let Some(loc) = location {
+                    if redirects_left == 0 {
+                        return Err("Too many redirects".into());
+                    }
+                    url = resolve_redirect(&url, &loc);
+                    redirects_left -= 1;
+                    if matches!(status.as_u16(), 301..=303) {
+                        method = http::Method::GET;
+                        body = None;
+                    }
+                    continue;
+                }
+            }
+            if !status.is_success() {
+                return Err(format!("HTTP {}", status.as_u16()));
+            }
+            let mut buf: Vec<u8> = Vec::with_capacity(64);
+            while let Some(frame) = resp.body_mut().frame().await {
+                let frame = frame.map_err(|e| node_like_http_error(&e, false, e.is_timeout()))?;
+                if let Ok(chunk) = frame.into_data() {
+                    buf.extend_from_slice(&chunk);
+                    if buf.len() > max_bytes {
+                        return Err("Response too large".into());
+                    }
+                }
+            }
+            return Ok(String::from_utf8_lossy(&buf).into_owned());
         }
+    };
+    match timeout(timeout_dur, fut).await {
+        Ok(result) => result,
+        Err(_) => Err("ETIMEDOUT: operation timed out".into()),
     }
-    Ok(String::from_utf8_lossy(&body).trim().to_string())
+}
+
+async fn http_text(client: &HttpClient, url_str: &str, no_cache: bool, timeout_dur: Duration) -> Result<String, String> {
+    let url = if no_cache {
+        let (main, fragment) = match url_str.find('#') {
+            Some(i) => (&url_str[..i], &url_str[i..]),
+            None => (url_str, ""),
+        };
+        let sep = if main.contains('?') { "&" } else { "?" };
+        format!("{main}{sep}_={}{fragment}", epoch_ms())
+    } else {
+        url_str.to_string()
+    };
+    let text = hyper_request_text(client, http::Method::GET, &url, &[], None, MAX_REDIRECTS, MAX_RESPONSE_LENGTH, timeout_dur).await?;
+    Ok(text.trim().to_string())
 }
 
 // ---------------------------------------------------------------- STUN (RFC 5389)
@@ -885,11 +975,11 @@ struct TaskOutcome {
     latency_ms: u64,
 }
 
-async fn run_source_once(task: &Task, clients: &HashMap<Family, reqwest::Client>, cfg: &Config) -> Result<String, String> {
+async fn run_source_once(task: &Task, clients: &HashMap<Family, HttpClient>, cfg: &Config) -> Result<String, String> {
     match task.kind {
         Kind::Http => {
             let client = clients.get(&task.family).ok_or("no http client")?;
-            http_text(client, &task.target, cfg.no_cache).await
+            http_text(client, &task.target, cfg.no_cache, cfg.timeout).await
         }
         Kind::Dns => {
             let budget = cfg.timeout.min(Duration::from_secs(5));
@@ -911,7 +1001,7 @@ async fn run_source_once(task: &Task, clients: &HashMap<Family, reqwest::Client>
     }
 }
 
-async fn run_task(index: usize, task: Task, clients: std::sync::Arc<HashMap<Family, reqwest::Client>>, cfg: std::sync::Arc<Config>) -> (usize, TaskOutcome) {
+async fn run_task(index: usize, task: Task, clients: std::sync::Arc<HashMap<Family, HttpClient>>, cfg: std::sync::Arc<Config>) -> (usize, TaskOutcome) {
     let started = Instant::now();
     let mut attempts = 0usize;
     let mut result: Result<IpAddr, String> = Err("no attempt".into());
@@ -983,44 +1073,10 @@ fn xml_tag_ci(text: &str, tag: &str) -> Option<String> {
     Some(text[start..end].to_string())
 }
 
-// reqwest is used with `rustls-no-provider`, so the ring crypto provider
-// is installed explicitly (once) before the first TLS client is built.
-// The ring provider has no post-quantum key exchange; that is a deliberate
-// size trade-off (aws-lc-rs roughly doubles the binary), acceptable here
-// because the payload is a public IP address over otherwise normal TLS.
-#[allow(deprecated)]
-fn ensure_rustls_provider() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
-async fn upnp_http_text(deadline: Instant, method: reqwest::Method, url: reqwest::Url, headers: Vec<(&str, String)>, body: Option<String>, max_bytes: usize) -> Result<String, String> {
-    ensure_rustls_provider();
-    let client = reqwest::Client::builder().no_proxy().build().map_err(|e| e.to_string())?;
-    let mut req = client.request(method, url);
-    for (k, v) in headers {
-        req = req.header(k, v);
-    }
-    if let Some(b) = body {
-        req = req.body(b);
-    }
-    let fetch = async {
-        let mut resp = req.send().await.map_err(|e| node_like_reqwest_error(&e))?;
-        if !resp.status().is_success() {
-            return Err(format!("HTTP {}", resp.status().as_u16()));
-        }
-        let mut buf: Vec<u8> = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|e| node_like_reqwest_error(&e))? {
-            buf.extend_from_slice(&chunk);
-            if buf.len() > max_bytes {
-                return Err("Response too large".to_string());
-            }
-        }
-        Ok::<String, String>(String::from_utf8_lossy(&buf).into_owned())
-    };
-    timeout_at(deadline, fetch).await.map_err(|_| "Router query timed out".to_string())?
+async fn upnp_http_text(deadline: Instant, method: http::Method, url: &str, headers: Vec<(String, String)>, body: Option<String>, max_bytes: usize) -> Result<String, String> {
+    let client = build_http_client(Family::Auto)?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    hyper_request_text(&client, method, url, &headers, body.map(hyper::body::Bytes::from), 10, max_bytes, remaining).await
 }
 
 async fn ssdp_discover(deadline: Instant) -> Result<String, String> {
@@ -1050,7 +1106,7 @@ async fn get_router_wan_ip(budget: Duration) -> Result<IpAddr, String> {
     let ssdp_deadline = (Instant::now() + Duration::from_millis(2500)).min(deadline);
     let description_url = ssdp_discover(ssdp_deadline).await?;
     check_remaining(deadline)?;
-    let description = upnp_http_text(deadline, reqwest::Method::GET, reqwest::Url::parse(&description_url).map_err(|e| e.to_string())?, Vec::new(), None, 131_072).await?;
+    let description = upnp_http_text(deadline, http::Method::GET, &description_url, Vec::new(), None, 131_072).await?;
 
     let mut service: Option<(String, String)> = None;
     let mut rest = description.as_str();
@@ -1070,11 +1126,11 @@ async fn get_router_wan_ip(budget: Duration) -> Result<IpAddr, String> {
 
     let url_base = xml_tag_ci(&description, "URLBase");
     let base = url_base.as_deref().unwrap_or(&description_url);
-    let control_url = reqwest::Url::parse(base).and_then(|b| b.join(&control_url_raw)).map_err(|e| e.to_string())?;
+    let control_url = resolve_redirect(base, &control_url_raw);
 
     check_remaining(deadline)?;
     let soap_body = format!("<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:GetExternalIPAddress xmlns:u=\"{service_type}\"></u:GetExternalIPAddress></s:Body></s:Envelope>");
-    let answer = upnp_http_text(deadline, reqwest::Method::POST, control_url, vec![("Content-Type", "text/xml; charset=\"utf-8\"".to_string()), ("SOAPAction", format!("\"{service_type}#GetExternalIPAddress\""))], Some(soap_body), 16_384).await?;
+    let answer = upnp_http_text(deadline, http::Method::POST, &control_url, vec![("Content-Type".to_string(), "text/xml; charset=\"utf-8\"".to_string()), ("SOAPAction".to_string(), format!("\"{service_type}#GetExternalIPAddress\""))], Some(soap_body), 16_384).await?;
     let ip_text = xml_tag(&answer, "NewExternalIPAddress").map(|t| t.trim().to_string()).unwrap_or_default();
     ip_text.parse::<IpAddr>().map_err(|_| "Router returned an invalid WAN address".to_string())
 }
@@ -1127,14 +1183,9 @@ pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
     // One client per family: a local 0.0.0.0/[::] address forces the family even for
     // dual-stack hosts. Deliberately no User-Agent and no environment proxy,
     // just like node:http in the original. Redirects: max 5.
-    ensure_rustls_provider();
-    let mut clients: HashMap<Family, reqwest::Client> = HashMap::new();
+    let mut clients: HashMap<Family, HttpClient> = HashMap::new();
     for fam in [Family::V4, Family::V6, Family::Auto] {
-        let mut builder = reqwest::Client::builder().no_proxy().tcp_nodelay(true).redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS)).timeout(cfg.timeout);
-        if fam != Family::Auto {
-            builder = builder.local_address(fam.unspecified());
-        }
-        let client = builder.build().map_err(|e| YpError::new("ERR_YP_ERROR", e.to_string()))?;
+        let client = build_http_client(fam).map_err(|e| YpError::new("ERR_YP_ERROR", e))?;
         clients.insert(fam, client);
     }
     let clients = std::sync::Arc::new(clients);
@@ -1205,6 +1256,18 @@ pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
 
     let settle = Instant::now();
     jobs.abort_all();
+    // Give aborted tasks a brief chance to unwind cooperatively; anything
+    // still running after that (e.g. a blocking DNS lookup inside the
+    // STUN source) is left to shutdown_background in main.
+    {
+        let drain_deadline = Instant::now() + Duration::from_millis(100);
+        while !jobs.is_empty() {
+            match timeout_at(drain_deadline, jobs.join_next()).await {
+                Ok(Some(_)) => continue,
+                _ => break,
+            }
+        }
+    }
     for (idx, start) in &starts {
         if !recorded[*idx] {
             sources[*idx].latency_ms = Some(settle.duration_since(*start).as_millis() as u64);
@@ -1213,9 +1276,19 @@ pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
     }
     let duration_ms = started.elapsed().as_millis() as u64;
 
-    let need_cgnat = cgnat_handle.is_some() && (success.is_none() || cfg.detailed);
     let cgnat_info: Option<CgnatInfo> = match cgnat_handle.take() {
-        Some(h) if need_cgnat => Some(h.await.unwrap_or_else(|_| cgnat_report(None))),
+        // Failure and report runs wait for the full router answer.
+        Some(h) if success.is_none() || (cfg.detailed && cfg.collect_all) => Some(h.await.unwrap_or_else(|_| cgnat_report(None))),
+        // Ordinary detailed runs (the CLI always runs detailed) only wait
+        // briefly: a fast local router still lands in the report, while a
+        // slow or absent router must not delay the already-known address.
+        Some(mut h) if cfg.detailed => match timeout(Duration::from_millis(300), &mut h).await {
+            Ok(result) => Some(result.unwrap_or_else(|_| cgnat_report(None))),
+            Err(_) => {
+                h.abort();
+                Some(cgnat_report(None))
+            }
+        },
         Some(h) => {
             h.abort();
             Some(cgnat_report(None))
@@ -1743,8 +1816,19 @@ fn opt_ip_json(ip: Option<IpAddr>) -> String {
     ip.map(|i| json_string(&i.to_string())).unwrap_or_else(|| "null".into())
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("failed to build tokio runtime");
+    let code = runtime.block_on(async_main());
+    // The result is already returned (and printed by the caller), so do
+    // not let the default runtime drop wait for detached or blocking
+    // leftovers such as an in-flight DNS lookup in the STUN source.
+    // shutdown_background lets the process exit promptly; the OS closes
+    // any remaining sockets.
+    runtime.shutdown_background();
+    code
+}
+
+async fn async_main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let json_mode = argv.iter().any(|a| a == "--json");
     let cli = match parse_cli(&argv, json_mode) {
@@ -1890,7 +1974,7 @@ mod tests {
     fn services_file_is_sane() {
         for list in [services::IPV4, services::IPV6] {
             assert!(!list.is_empty());
-            assert!(list.iter().all(|u| reqwest::Url::parse(u).is_ok()), "bad URL on the list");
+            assert!(list.iter().all(|u| u.parse::<http::Uri>().is_ok()), "bad URL on the list");
         }
         assert!(services::STUN.iter().all(|h| h.rsplit_once(':').is_some()));
     }
