@@ -1,8 +1,8 @@
 name: Release
 
 # A push with a new Cargo.toml version builds and publishes the
-# GitHub release binaries only. crates.io publication stays manual:
-# see the publish-crate job gate (workflow_dispatch + full_publish).
+# GitHub release binaries, then publishes the crate automatically.
+# Manual runs publish the crate only with full_publish=true.
 on:
   push:
     branches:
@@ -517,7 +517,7 @@ jobs:
     name: Publish to crates.io
     runs-on: ubuntu-latest
     needs: [check-version, finalize-release]
-    if: needs.check-version.outputs.is_new_version == 'true' && !failure() && !cancelled() && needs.finalize-release.outputs.complete == 'true' && needs.finalize-release.outputs.superseded != 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.full_publish == 'true'
+    if: needs.check-version.outputs.is_new_version == 'true' && !failure() && !cancelled() && needs.finalize-release.outputs.complete == 'true' && needs.finalize-release.outputs.superseded != 'true' && (github.event_name == 'push' || github.event.inputs.full_publish == 'true')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
