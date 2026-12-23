@@ -1,7 +1,7 @@
 [package]
 authors = ["Dawid Wasowski <contact@dav.one>"]
 categories = ["command-line-utilities", "network-programming"]
-description = "Fast public IPv4/IPv6 lookup: echo services, DNS and STUN sources vote until consensus."
+description = "Retrieve your real public IPv4 or IPv6 address, confirmed by dozens of independent services"
 edition = "2024"
 exclude = [".github/", ".gitignore", "AGENTS.md", "rustfmt.toml"]
 homepage = "https://github.com/Avaray/yp"
