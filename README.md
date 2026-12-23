@@ -1,14 +1,14 @@
 # 🌐 yp
 
-**yp** is a fast [command-line tool](https://en.wikipedia.org/wiki/Command-line_interface) written in [Rust](https://www.rust-lang.org/) that retrieves your real public [IPv4](https://en.wikipedia.org/wiki/IPv4) or [IPv6](https://en.wikipedia.org/wiki/IPv6) address.
+**yp** is a small program that tells you your public IP address — the address the internet sees when you connect.
 
-Instead of trusting a single echo service, `yp` queries well over a hundred sources at once — HTTP IP-echo services, an OpenDNS echo lookup, a STUN binding request, and your own global IPv6 address — and returns the first address that `ensure` independent sources agree on. It is a Rust port of the feature set of [gip](https://github.com/Avaray/gip) 4.4.0, including its `--diagnose` and `--both` modes, structured JSON errors, disk cache fallback, and CGNAT detection via the router.
+Run it, and it prints one [IPv4](https://en.wikipedia.org/wiki/IPv4) or [IPv6](https://en.wikipedia.org/wiki/IPv6) address. No account, no sign-up, and nothing to configure: download one file and run it.
 
-- **Fast consensus:** all sources race in parallel; answering stops at the first agreement, and the rest is cancelled.
-- **Many source kinds:** 73 built-in IPv4 and 48 IPv6 HTTP echo services, OpenDNS DNS echo, STUN, and the local global IPv6 address vote together.
-- **Script-friendly:** `--json` prints a structured result on success and structured errors with stable `ERR_GIP_*` codes on failure; exit codes are `0` on success and `1` on any failure.
-- **Private by switches:** `--exclude <domain>` drops services by domain and `--only-custom-services` limits queries to your own list, so your address is not sent everywhere by default.
-- **Resilient:** optional disk cache (`--cache`) remembers the last success and falls back to it when every source fails; `--retries` and `--concurrency` shape the querying.
+- **A trustworthy answer:** instead of trusting a single service, `yp` asks dozens of independent services and returns the address they agree on, so one broken or slow service does not spoil the result.
+- **IPv4, IPv6, or both:** get whichever version you need, or both at once.
+- **Made for scripts too:** besides plain output, `yp` can print machine-readable JSON, so other programs and shell scripts can rely on it.
+- **You stay in control:** you can skip services you would rather not contact, or use only your own list.
+- **Resilient:** with `--cache`, `yp` remembers the last successful address and can fall back to it when the network or services fail.
 
 ## 📦 Install
 
@@ -75,8 +75,6 @@ yp --completion bash                # print a shell completion script
 | `--completion <bash\|zsh\|fish>` | — | Print a completion script and exit (nothing is modified for you) |
 | `--help`, `-h` | — | Print usage and exit |
 
-Backward-compatible aliases from the predecessor project: `--fanout <n>` (same as `--concurrency`, `0` = unlimited), `-4`/`--ipv4`, `-6`/`--ipv6`.
-
 ## 🔎 How it works
 
 - Every requested family gets its HTTP echo list plus an OpenDNS DNS echo (`myip.opendns.com`) and a STUN binding request (`stun.l.google.com`); IPv6 additionally reads the first global address from the local network interfaces (Linux). `--only-custom-services` disables all built-in sources together.
@@ -108,6 +106,12 @@ cargo clippy --all-targets -- -D warnings
 
 The built-in service lists live in [src/services.rs](src/services.rs) and are synchronized with the original gip project's `src/services.mjs`; editing them requires a rebuild.
 
+## 📝 Developer notes
+
+- `yp` is a Rust port of the feature set of [gip](https://github.com/Avaray/gip) 4.4.0, including its `--diagnose` and `--both` modes, disk cache fallback, and CGNAT detection via the router. It aims to be a drop-in replacement, so a few `gip`-era names survive on purpose.
+- Error codes deliberately keep the `ERR_GIP_*` prefix: they are the published JSON contract shared with `gip`, so existing scripts can switch tools without changing their error handling. Branch on `code`, not on the message text.
+- Backward-compatible aliases from `gip`: `--fanout <n>` (same as `--concurrency`, `0` = unlimited), `-4`/`--ipv4`, `-6`/`--ipv6`.
+
 ## 📄 License
 
-MIT — see [LICENSE](LICENSE).
+This project is licensed under [MIT](LICENSE).
