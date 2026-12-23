@@ -98,6 +98,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: check-version
     if: needs.check-version.outputs.is_new_version == 'true'
+    outputs:
+      already_published: ${{ steps.state.outputs.already_published }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -105,8 +107,11 @@ jobs:
           fetch-depth: 0
 
       # The build jobs' uploads pass `draft: true`; on an already
-      # published release that would silently unpublish it. Refuse.
-      - name: Refuse to re-draft a published release
+      # published release that would silently unpublish it. Detect that
+      # state and skip draft creation/uploads instead, so a later manual
+      # run can still publish the crate for an existing release.
+      - name: Check existing release state
+        id: state
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           GH_REPO: ${{ github.repository }}
@@ -114,16 +119,23 @@ jobs:
         run: |
           STATE=$(gh release view "$TAG_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo "missing")
           case "$STATE" in
-            true) echo "Draft $TAG_NAME already exists; reusing it." ;;
-            false)
-              echo "::error::release $TAG_NAME already exists and is published; refusing to re-draft it"
-              exit 1
+            true)
+              echo "Draft $TAG_NAME already exists; reusing it."
+              echo "already_published=false" >> "$GITHUB_OUTPUT"
               ;;
-            missing) echo "No release for $TAG_NAME yet; creating the draft." ;;
+            false)
+              echo "Release $TAG_NAME is already published; skipping draft creation and binary uploads."
+              echo "already_published=true" >> "$GITHUB_OUTPUT"
+              ;;
+            missing)
+              echo "No release for $TAG_NAME yet; creating the draft."
+              echo "already_published=false" >> "$GITHUB_OUTPUT"
+              ;;
             *) echo "::error::unexpected release state '$STATE' for $TAG_NAME"; exit 1 ;;
           esac
 
       - name: Generate release notes
+        if: steps.state.outputs.already_published != 'true'
         id: changelog
         shell: bash
         env:
@@ -158,6 +170,7 @@ jobs:
           echo "$EOF" >> $GITHUB_OUTPUT
 
       - name: Create or update the draft release
+        if: steps.state.outputs.already_published != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check-version.outputs.version }}
@@ -229,6 +242,7 @@ jobs:
       # softprops updates an existing release it applies the inputs, and
       # the default (false) would publish the draft prematurely.
       - name: Upload binary to the draft release
+        if: needs.open-release.outputs.already_published != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check-version.outputs.version }}
@@ -285,6 +299,7 @@ jobs:
           path: target/aarch64-unknown-linux-gnu/release/yp-linux-arm64
 
       - name: Upload binary to the draft release
+        if: needs.open-release.outputs.already_published != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check-version.outputs.version }}
@@ -352,6 +367,7 @@ jobs:
           path: target/${{ matrix.target }}/release/${{ matrix.artifact }}
 
       - name: Upload binary to the draft release
+        if: needs.open-release.outputs.already_published != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check-version.outputs.version }}
@@ -419,6 +435,7 @@ jobs:
           path: target/${{ matrix.target }}/release/${{ matrix.artifact }}
 
       - name: Upload binary to the draft release
+        if: needs.open-release.outputs.already_published != 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check-version.outputs.version }}
@@ -524,6 +541,9 @@ jobs:
           # This covers exact duplicates (re-runs) and downgrades alike.
           NAME=$(grep '^name = ' Cargo.toml | head -1 | awk -F '"' '{print $2}')
           VERSION=$(grep '^version = ' Cargo.toml | head -1 | awk -F '"' '{print $2}')
+          TAG_VERSION="${{ needs.check-version.outputs.version }}"
+          TAG_VERSION="${TAG_VERSION#v}"
+          if [ "$TAG_VERSION" != "$VERSION" ]; then echo "::error::tag $TAG_VERSION does not match Cargo.toml version $VERSION; refusing to publish"; exit 1; fi
           MAX_PUBLISHED=$(curl -sf "https://crates.io/api/v1/crates/${NAME}?per_page=100" | jq -r '.versions[].num' 2>/dev/null | sort -V | tail -n 1 || true)
           [ -n "$MAX_PUBLISHED" ] || MAX_PUBLISHED="0.0.0"
           HIGHEST=$(printf '%s\n%s\n' "$MAX_PUBLISHED" "$VERSION" | sort -V | tail -n 1)
