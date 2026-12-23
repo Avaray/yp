@@ -78,7 +78,7 @@ fn unknown_argument_exits_one_with_usage() {
 fn unknown_argument_in_json_mode_is_structured() {
     let out = run(&["--bogus", "--json"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("\"code\":\"ERR_GIP_USAGE\""), "{}", stderr(&out));
+    assert!(stderr(&out).contains("\"code\":\"ERR_YP_USAGE\""), "{}", stderr(&out));
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn custom_service_failure_in_json_mode_has_code_and_sources() {
     let out = run(&["--services", "http://127.0.0.1:1", "--only-custom-services", "--ensure", "1", "-t", "ipv4", "--timeout", "3000", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     let err = stderr(&out);
-    assert!(err.contains("\"code\":\"ERR_GIP_NO_VALID_IP\""), "{err}");
+    assert!(err.contains("\"code\":\"ERR_YP_NO_VALID_IP\""), "{err}");
     assert!(err.contains("\"sources\""), "{err}");
     assert!(err.contains("\"ip\":null"), "{err}");
 }

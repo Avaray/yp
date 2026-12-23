@@ -199,7 +199,7 @@ impl YpError {
         if let Some(v) = self.retries {
             parts.push(format!("\"retries\":{}", fmt_js_num(v)));
         }
-        if self.code == "ERR_GIP_NOT_ENOUGH" || self.code == "ERR_GIP_TIMEOUT" || self.code == "ERR_GIP_NO_VALID_IP" {
+        if self.code == "ERR_YP_NOT_ENOUGH" || self.code == "ERR_YP_TIMEOUT" || self.code == "ERR_YP_NO_VALID_IP" {
             let inner: Vec<String> = self.errors.iter().map(|e| json_string(e)).collect();
             parts.push(format!("\"errors\":[{}]", inner.join(",")));
         }
@@ -369,7 +369,7 @@ fn default_cache_path() -> PathBuf {
 #[allow(clippy::result_large_err)]
 fn validate_cache_ttl(ttl_ms: f64) -> Result<Duration, YpError> {
     if !ttl_ms.is_finite() || ttl_ms <= 0.0 {
-        let mut e = YpError::new("ERR_GIP_INVALID_CACHE_TTL", format!("Invalid cache TTL: {}. Expected a positive finite number of milliseconds.", fmt_js_num(ttl_ms)));
+        let mut e = YpError::new("ERR_YP_INVALID_CACHE_TTL", format!("Invalid cache TTL: {}. Expected a positive finite number of milliseconds.", fmt_js_num(ttl_ms)));
         e.ttl_ms = Some(ttl_ms);
         return Err(e);
     }
@@ -556,7 +556,7 @@ fn build_tasks(cfg: &Config) -> Result<Vec<Task>, YpError> {
     }
 
     if cfg.only_custom && formatted_custom.is_empty() {
-        return Err(YpError::new("ERR_GIP_NO_CUSTOM_SERVICES", "onlyCustomServices requires at least one custom service passed in \"services\"".into()));
+        return Err(YpError::new("ERR_YP_NO_CUSTOM_SERVICES", "onlyCustomServices requires at least one custom service passed in \"services\"".into()));
     }
 
     let builtin_urls: HashSet<String> = builtin.iter().filter(|t| t.kind == Kind::Http).map(|t| t.target.clone()).collect();
@@ -583,12 +583,12 @@ fn build_tasks(cfg: &Config) -> Result<Vec<Task>, YpError> {
     }
 
     if tasks.is_empty() {
-        let mut e = YpError::new("ERR_GIP_NO_SERVICES_LEFT", "No services left after applying the exclude filter".into());
+        let mut e = YpError::new("ERR_YP_NO_SERVICES_LEFT", "No services left after applying the exclude filter".into());
         e.exclude = excluded;
         return Err(e);
     }
     if cfg.ensure > tasks.len() {
-        let mut e = YpError::new("ERR_GIP_ENSURE_TOO_LARGE", format!("Maximum ensure count is {}", tasks.len()));
+        let mut e = YpError::new("ERR_YP_ENSURE_TOO_LARGE", format!("Maximum ensure count is {}", tasks.len()));
         e.ensure = Some(cfg.ensure as f64);
         e.max_ensure = Some(tasks.len());
         return Err(e);
@@ -1076,19 +1076,19 @@ fn sorted_desc(votes: &[(IpAddr, usize)]) -> Vec<(IpAddr, usize)> {
 #[allow(clippy::result_large_err)]
 pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
     if cfg.ensure < 1 {
-        let mut e = YpError::new("ERR_GIP_INVALID_ENSURE", format!("Invalid ensure count: {}. Expected a positive integer.", fmt_js_num(cfg.ensure as f64)));
+        let mut e = YpError::new("ERR_YP_INVALID_ENSURE", format!("Invalid ensure count: {}. Expected a positive integer.", fmt_js_num(cfg.ensure as f64)));
         e.ensure = Some(cfg.ensure as f64);
         return Err(e);
     }
     if !cfg.timeout_ms.is_finite() || cfg.timeout_ms <= 0.0 {
-        let mut e = YpError::new("ERR_GIP_INVALID_TIMEOUT", format!("Invalid timeout: {}. Expected a positive finite number of milliseconds.", fmt_js_num(cfg.timeout_ms)));
+        let mut e = YpError::new("ERR_YP_INVALID_TIMEOUT", format!("Invalid timeout: {}. Expected a positive finite number of milliseconds.", fmt_js_num(cfg.timeout_ms)));
         e.timeout = Some(cfg.timeout_ms);
         return Err(e);
     }
     if let Some(c) = cfg.concurrency
         && c < 1
     {
-        let mut e = YpError::new("ERR_GIP_INVALID_CONCURRENCY", format!("Invalid concurrency: {c}. Expected a positive integer."));
+        let mut e = YpError::new("ERR_YP_INVALID_CONCURRENCY", format!("Invalid concurrency: {c}. Expected a positive integer."));
         e.concurrency = Some(c as f64);
         return Err(e);
     }
@@ -1119,7 +1119,7 @@ pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
         if fam != Family::Auto {
             builder = builder.local_address(fam.unspecified());
         }
-        let client = builder.build().map_err(|e| YpError::new("ERR_GIP_ERROR", e.to_string()))?;
+        let client = builder.build().map_err(|e| YpError::new("ERR_YP_ERROR", e.to_string()))?;
         clients.insert(fam, client);
     }
     let clients = std::sync::Arc::new(clients);
@@ -1247,19 +1247,19 @@ pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
 
     let mut err = if !votes.is_empty() {
         let found_str = sorted.iter().map(|(ip, n)| format!("{ip} ({n})")).collect::<Vec<_>>().join(", ");
-        let mut e = YpError::new("ERR_GIP_NOT_ENOUGH", format!("Not enough IP addresses found to meet ensure count of {}. Found: {}", cfg.ensure, found_str));
+        let mut e = YpError::new("ERR_YP_NOT_ENOUGH", format!("Not enough IP addresses found to meet ensure count of {}. Found: {}", cfg.ensure, found_str));
         e.ensure = Some(cfg.ensure as f64);
         e.found = sorted;
         e.errors = errors_list;
         e
     } else if timed_out {
-        let mut e = YpError::new("ERR_GIP_TIMEOUT", format!("No valid IP addresses found within {}ms timeout", fmt_js_num(cfg.timeout_ms)));
+        let mut e = YpError::new("ERR_YP_TIMEOUT", format!("No valid IP addresses found within {}ms timeout", fmt_js_num(cfg.timeout_ms)));
         e.timeout = Some(cfg.timeout_ms);
         e.errors = errors_list;
         e
     } else {
         let suffix = if errors_list.is_empty() { String::new() } else { format!(": {}", errors_list.iter().take(3).cloned().collect::<Vec<_>>().join("; ")) };
-        let mut e = YpError::new("ERR_GIP_NO_VALID_IP", format!("No valid IP addresses found. All services failed{suffix}"));
+        let mut e = YpError::new("ERR_YP_NO_VALID_IP", format!("No valid IP addresses found. All services failed{suffix}"));
         e.errors = errors_list;
         e
     };
@@ -1276,7 +1276,7 @@ pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
 #[allow(clippy::result_large_err)]
 pub async fn get_ip(cfg: &Config) -> Result<IpAddr, YpError> {
     match run_detailed(cfg).await {
-        Ok(r) => r.ip.ok_or_else(|| YpError::new("ERR_GIP_NO_VALID_IP", "No valid IP addresses found".into())),
+        Ok(r) => r.ip.ok_or_else(|| YpError::new("ERR_YP_NO_VALID_IP", "No valid IP addresses found".into())),
         Err(e) => Err(e),
     }
 }
@@ -1412,15 +1412,15 @@ fn friendly_error_lines(err: &YpError, requested: Option<Family>) -> Vec<String>
     let joined = err.errors.join(" ");
     let unreachable = ["ENETUNREACH", "EAFNOSUPPORT", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ETIMEDOUT"].iter().any(|c| joined.contains(c));
     match err.code.as_str() {
-        "ERR_GIP_NOT_ENOUGH" => {
+        "ERR_YP_NOT_ENOUGH" => {
             let mut lines = vec![err.message.clone()];
             if let Some(max) = err.found.iter().map(|(_, n)| *n).max() {
                 lines.push(format!("Try again, or lower --ensure to {max} or less."));
             }
             lines
         }
-        "ERR_GIP_TIMEOUT" => vec![format!("Couldn't get your IP address within {}ms.", fmt_js_num(err.timeout.unwrap_or(0.0))), "Services may be slow or unreachable. Try again, increase --timeout, or lower --ensure.".into()],
-        "ERR_GIP_NO_VALID_IP" => {
+        "ERR_YP_TIMEOUT" => vec![format!("Couldn't get your IP address within {}ms.", fmt_js_num(err.timeout.unwrap_or(0.0))), "Services may be slow or unreachable. Try again, increase --timeout, or lower --ensure.".into()],
+        "ERR_YP_NO_VALID_IP" => {
             if requested == Some(Family::V6) && unreachable {
                 vec!["Couldn't get an IPv6 address.".into(), "This machine may not have IPv6 connectivity. Check your network, or try: yp --type ipv4".into()]
             } else if requested == Some(Family::V4) && unreachable {
@@ -1508,7 +1508,7 @@ impl CliOptions {
 /// CLI usage error like in cli.mjs: returns code 1 (after printing the message).
 fn fail(json_mode: bool, message: &str) -> i32 {
     if json_mode {
-        eprintln!("{{\"error\":{},\"code\":\"ERR_GIP_USAGE\"}}", json_string(message));
+        eprintln!("{{\"error\":{},\"code\":\"ERR_YP_USAGE\"}}", json_string(message));
     } else {
         eprintln!("Error: {message}");
         eprint!("{USAGE}");
@@ -2050,7 +2050,7 @@ fd000000000000000000000000000001 02 40 00 00000000 eth0
     async fn no_quorum_is_a_not_enough_error() {
         let http = vec![http_mock("203.0.113.1", Duration::ZERO).await, http_mock("203.0.113.2", Duration::ZERO).await];
         let err = get_ip(&cfg(http, vec![], 2, None)).await.unwrap_err();
-        assert_eq!(err.code, "ERR_GIP_NOT_ENOUGH");
+        assert_eq!(err.code, "ERR_YP_NOT_ENOUGH");
         assert!(err.message.contains("Not enough IP addresses"), "{}", err.message);
         assert!(err.message.contains("203.0.113.1 (1)"), "{}", err.message);
     }
@@ -2066,7 +2066,7 @@ fd000000000000000000000000000001 02 40 00 00000000 eth0
     async fn duplicate_urls_are_one_source() {
         let one = http_mock("203.0.113.7", Duration::ZERO).await;
         let err = get_ip(&cfg(vec![one.clone(), one], vec![], 2, None)).await.unwrap_err();
-        assert_eq!(err.code, "ERR_GIP_ENSURE_TOO_LARGE");
+        assert_eq!(err.code, "ERR_YP_ENSURE_TOO_LARGE");
         assert_eq!(err.max_ensure, Some(1));
     }
 
@@ -2079,7 +2079,7 @@ fd000000000000000000000000000001 02 40 00 00000000 eth0
 
         let flaky2 = http_mock_flaky("203.0.113.7").await;
         let err = get_ip(&cfg(vec![flaky2], vec![], 1, None)).await.unwrap_err();
-        assert_eq!(err.code, "ERR_GIP_NO_VALID_IP");
+        assert_eq!(err.code, "ERR_YP_NO_VALID_IP");
         assert!(err.errors.iter().any(|e| e == "HTTP 500"), "{:?}", err.errors);
     }
 
@@ -2136,13 +2136,13 @@ fd000000000000000000000000000001 02 40 00 00000000 eth0
         let mut c = cfg(vec![a], vec![], 1, None);
         c.exclude = vec!["127.0.0.1".into()];
         let err = get_ip(&c).await.unwrap_err();
-        assert_eq!(err.code, "ERR_GIP_NO_SERVICES_LEFT");
+        assert_eq!(err.code, "ERR_YP_NO_SERVICES_LEFT");
         assert_eq!(err.exclude, vec!["127.0.0.1".to_string()]);
 
         let mut c2 = cfg(vec![], vec![], 1, None);
         c2.only_custom = true;
         let err2 = get_ip(&c2).await.unwrap_err();
-        assert_eq!(err2.code, "ERR_GIP_NO_CUSTOM_SERVICES");
+        assert_eq!(err2.code, "ERR_YP_NO_CUSTOM_SERVICES");
     }
 
     /// IPv6-only HTTP server (on [::1]) -- v6 tasks force the family.
@@ -2190,7 +2190,7 @@ fd000000000000000000000000000001 02 40 00 00000000 eth0
 
         // Expired entry -> no fallback.
         std::fs::write(&file, format!("{{\"ip\":\"203.0.113.9\",\"type\":\"ipv4\",\"ts\":{}}}", epoch_ms() - 10 * 86_400_000)).unwrap();
-        assert_eq!(get_ip(&c).await.unwrap_err().code, "ERR_GIP_NO_VALID_IP");
+        assert_eq!(get_ip(&c).await.unwrap_err().code, "ERR_YP_NO_VALID_IP");
 
         // Success writes the cache (creating directories).
         let file2 = temp_cache_file("written/nested/last.json");

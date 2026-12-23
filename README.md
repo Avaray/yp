@@ -1,14 +1,13 @@
 # 🌐 yp
 
-**yp** is a small program that tells you your public IP address — the address the internet sees when you connect.
+**yp** is a fast [command-line tool](https://en.wikipedia.org/wiki/Command-line_interface) written in [Rust](https://www.rust-lang.org/) that retrieves your real public [IPv4](https://en.wikipedia.org/wiki/IPv4) or [IPv6](https://en.wikipedia.org/wiki/IPv6) address.
 
-Run it, and it prints one [IPv4](https://en.wikipedia.org/wiki/IPv4) or [IPv6](https://en.wikipedia.org/wiki/IPv6) address. No account, no sign-up, and nothing to configure: download one file and run it.
+It asks dozens of services in parallel and returns the first address they agree on, so a single slow or broken service does not decide the result. You can fetch IPv4, IPv6, or both, and query only services you choose.
 
-- **A trustworthy answer:** instead of trusting a single service, `yp` asks dozens of independent services and returns the address they agree on, so one broken or slow service does not spoil the result.
-- **IPv4, IPv6, or both:** get whichever version you need, or both at once.
-- **Made for scripts too:** besides plain output, `yp` can print machine-readable JSON, so other programs and shell scripts can rely on it.
-- **You stay in control:** you can skip services you would rather not contact, or use only your own list.
-- **Resilient:** with `--cache`, `yp` remembers the last successful address and can fall back to it when the network or services fail.
+- **Parallel by default:** all sources race at once; answering stops at the first agreement and the rest are cancelled.
+- **Script-friendly:** `--json` gives machine-readable output on stdout and structured errors on stderr, with exit code `0` on success and `1` on failure.
+- **Private by switches:** `--exclude` drops services by domain, and `--only-custom-services` limits queries to your own list.
+- **Resilient:** optional `--cache` remembers the last successful address and falls back to it when every source fails.
 
 ## 📦 Install
 
@@ -82,7 +81,7 @@ yp --completion bash                # print a shell completion script
 - Responses must be a bare IP as plain text (capped at 128 bytes; at most 5 redirects are followed), and IPv6 answers are normalized to compressed canonical form so different spellings of one address vote together. No `User-Agent` is sent and environment proxies are ignored, matching the original tool's semantics.
 - The first family to reach `ensure` agreeing sources wins in `automatic` mode; the rest of the queries are cancelled.
 - `--diagnose` waits for every source and tallies answers per family, so you can see which services are slow, dead, or disagreeing.
-- Errors carry stable codes (`ERR_GIP_INVALID_ENSURE`, `ERR_GIP_NOT_ENOUGH`, `ERR_GIP_TIMEOUT`, `ERR_GIP_NO_VALID_IP`, …) with machine-readable details under `--json`; humans get a short plain-language explanation with a remedy, and `--verbose` adds the technical line.
+- Errors carry stable codes (`ERR_YP_INVALID_ENSURE`, `ERR_YP_NOT_ENOUGH`, `ERR_YP_TIMEOUT`, `ERR_YP_NO_VALID_IP`, …) with machine-readable details under `--json`; humans get a short plain-language explanation with a remedy, and `--verbose` adds the technical line.
 
 > Privacy note: by default every run queries dozens of third-party echo services that can see your public address. Use `--exclude` or `--only-custom-services` to limit where your address is sent.
 
@@ -109,7 +108,7 @@ The built-in service lists live in [src/services.rs](src/services.rs) and are sy
 ## 📝 Developer notes
 
 - `yp` is a Rust port of the feature set of [gip](https://github.com/Avaray/gip) 4.4.0, including its `--diagnose` and `--both` modes, disk cache fallback, and CGNAT detection via the router. It aims to be a drop-in replacement, so a few `gip`-era names survive on purpose.
-- Error codes deliberately keep the `ERR_GIP_*` prefix: they are the published JSON contract shared with `gip`, so existing scripts can switch tools without changing their error handling. Branch on `code`, not on the message text.
+- Error codes use the `ERR_YP_*` prefix in JSON output. Branch on `code`, not on the message text.
 - Backward-compatible aliases from `gip`: `--fanout <n>` (same as `--concurrency`, `0` = unlimited), `-4`/`--ipv4`, `-6`/`--ipv6`.
 
 ## 📄 License
