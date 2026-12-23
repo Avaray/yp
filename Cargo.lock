@@ -1396,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "yp"
-version = "4.4.0"
+version = "1.0.0"
 dependencies = [
  "rand",
  "reqwest",
