@@ -983,7 +983,21 @@ fn xml_tag_ci(text: &str, tag: &str) -> Option<String> {
     Some(text[start..end].to_string())
 }
 
+// reqwest is used with `rustls-no-provider`, so the ring crypto provider
+// is installed explicitly (once) before the first TLS client is built.
+// The ring provider has no post-quantum key exchange; that is a deliberate
+// size trade-off (aws-lc-rs roughly doubles the binary), acceptable here
+// because the payload is a public IP address over otherwise normal TLS.
+#[allow(deprecated)]
+fn ensure_rustls_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 async fn upnp_http_text(deadline: Instant, method: reqwest::Method, url: reqwest::Url, headers: Vec<(&str, String)>, body: Option<String>, max_bytes: usize) -> Result<String, String> {
+    ensure_rustls_provider();
     let client = reqwest::Client::builder().no_proxy().build().map_err(|e| e.to_string())?;
     let mut req = client.request(method, url);
     for (k, v) in headers {
@@ -1113,6 +1127,7 @@ pub async fn run_detailed(cfg: &Config) -> Result<DetailedResult, YpError> {
     // One client per family: a local 0.0.0.0/[::] address forces the family even for
     // dual-stack hosts. Deliberately no User-Agent and no environment proxy,
     // just like node:http in the original. Redirects: max 5.
+    ensure_rustls_provider();
     let mut clients: HashMap<Family, reqwest::Client> = HashMap::new();
     for fam in [Family::V4, Family::V6, Family::Auto] {
         let mut builder = reqwest::Client::builder().no_proxy().tcp_nodelay(true).redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS)).timeout(cfg.timeout);
