@@ -1,0 +1,26 @@
+[package]
+authors = ["Dawid Wasowski <contact@dav.one>"]
+categories = ["command-line-utilities", "network-programming"]
+description = "Fast public IPv4/IPv6 lookup: echo services, DNS and STUN sources vote until consensus."
+edition = "2024"
+exclude = [".github/", ".gitignore", "AGENTS.md", "rustfmt.toml"]
+homepage = "https://dav.one/yp/"
+keywords = ["cli", "dns", "ip-address", "ipv6", "network"]
+license = "MIT"
+name = "yp"
+readme = "README.md"
+repository = "https://github.com/Avaray/yp"
+rust-version = "1.88"
+version = "4.4.0"
+
+[dependencies]
+rand = "0.10.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+tokio = { version = "1.54.2", features = ["rt", "macros", "net", "time", "io-util"] }
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = 3
+panic = "abort"
+strip = true
