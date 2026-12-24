@@ -5,13 +5,31 @@
 It asks dozens of services in parallel and returns the first address they agree on, so a single slow or broken service does not decide the result. You can fetch IPv4, IPv6, or both, and query only services you choose.
 
 - **Parallel by default:** all sources race at once; answering stops at the first agreement and the rest are cancelled.
-- **Script-friendly:** `--json` gives machine-readable output on stdout and structured errors on stderr, with exit code `0` on success and `1` on failure.
+- **Script- and AI-agent-friendly:** `--json` gives machine-readable output on stdout and structured errors on stderr, with exit code `0` on success and `1` on failure, so scripts and AI agents can consume the result reliably without parsing prose.
 - **Private by switches:** `--exclude` drops services by domain, and `--only-custom-services` limits queries to your own list.
-- **Resilient:** optional `--cache` remembers the last successful address and falls back to it when every source fails.
 
 ## 📦 Install
 
-Download a ready binary from [GitHub Releases](https://github.com/Avaray/yp/releases) (`yp-linux-amd64`, `yp-linux-arm64`, `yp-macos-arm64`, `yp-macos-amd64`, `yp-windows-amd64.exe`, `yp-windows-arm64.exe`), `chmod +x` on Linux/macOS, run — or install from source:
+### Ready binaries
+
+Download the latest portable release for your platform: 
+
+| Platform | Binary |
+| --- | --- |
+| Linux `x86_64` | [yp-linux-amd64](https://github.com/Avaray/yp/releases/latest/download/yp-linux-amd64) |
+| Linux `ARM64` | [yp-linux-arm64](https://github.com/Avaray/yp/releases/latest/download/yp-linux-arm64) |
+| macOS `Apple Silicon` | [yp-macos-arm64](https://github.com/Avaray/yp/releases/latest/download/yp-macos-arm64) |
+| macOS `Intel` | [yp-macos-amd64](https://github.com/Avaray/yp/releases/latest/download/yp-macos-amd64) |
+| Windows `x86_64` | [yp-windows-amd64.exe](https://github.com/Avaray/yp/releases/latest/download/yp-windows-amd64.exe) |
+| Windows `ARM64` | [yp-windows-arm64.exe](https://github.com/Avaray/yp/releases/latest/download/yp-windows-arm64.exe) |
+
+On Linux/macOS run `chmod +x` on the downloaded file, then run it:
+
+```sh
+chmod +x yp-linux-amd64 && ./yp-linux-amd64
+```
+
+### Cargo ([crates.io](https://crates.io/crates/yp))
 
 ```sh
 cargo install yp
@@ -85,16 +103,6 @@ yp --completion bash                # print a shell completion script
 
 > Privacy note: by default every run queries dozens of third-party echo services that can see your public address. Use `--exclude` or `--only-custom-services` to limit where your address is sent.
 
-## 🌍 Supported platforms
-
-Release binaries are single portable files: download, `chmod +x` (Linux/macOS), run.
-
-| OS | Status |
-| --- | --- |
-| Linux (x86_64, ARM64) | supported |
-| macOS (arm64, x86_64) | supported |
-| Windows 10/11 (x86_64, ARM64) | supported |
-
 ## 🛠 Development
 
 ```sh
@@ -107,9 +115,7 @@ The built-in service lists live in [src/services.rs](src/services.rs) and are sy
 
 ## 📝 Developer notes
 
-- `yp` is a Rust port of the feature set of [gip](https://github.com/Avaray/gip) 4.4.0, including its `--diagnose` and `--both` modes, disk cache fallback, and CGNAT detection via the router. It aims to be a drop-in replacement, so a few `gip`-era names survive on purpose.
-- Error codes use the `ERR_YP_*` prefix in JSON output. Branch on `code`, not on the message text.
-- Backward-compatible aliases from `gip`: `--fanout <n>` (same as `--concurrency`, `0` = unlimited), `-4`/`--ipv4`, `-6`/`--ipv6`.
+- `yp` is a Rust port of [gip 4.4.0](https://www.npmjs.com/package/gip/v/4.4.0)
 
 ## 📄 License
 
