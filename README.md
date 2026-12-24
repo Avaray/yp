@@ -111,8 +111,6 @@ cargo fmt --all -- --check          # formatting (rustfmt.toml)
 cargo clippy --all-targets -- -D warnings
 ```
 
-The built-in service lists live in [src/services.rs](src/services.rs) and are synchronized with the original gip project's `src/services.mjs`; editing them requires a rebuild.
-
 ## 📝 Developer notes
 
 - `yp` is a Rust port of [gip 4.4.0](https://www.npmjs.com/package/gip/v/4.4.0)
